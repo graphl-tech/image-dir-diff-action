@@ -59,8 +59,10 @@ inputs:
     description: Token with push access to artifacts-repo.
     default: ""
   upload-artifact:
-    description: Upload the report directory as a workflow artifact.
-    default: "true"
+    description: >
+      Upload the report directory as a workflow artifact: true, false, or auto (only when
+      it wasn't published to artifacts-repo, which already holds the same files).
+    default: auto
   artifact-name:
     description: Name of the uploaded workflow artifact.
     default: snapshot-diff
@@ -143,12 +145,14 @@ runs:
         [ "$INPUT_CLEAN" = "true" ] && args+=(--clean)
         [ "$INPUT_COMMENT" = "true" ] && args+=(--comment)
         [ "$INPUT_FAIL_ON_DIFF" = "true" ] && args+=(--fail-on-diff)
-        # only link to the workflow artifact from the comment if it's uploaded
-        [ "$INPUT_UPLOAD_ARTIFACT" = "true" ] && args+=(--artifact-name "$INPUT_ARTIFACT_NAME")
+        # only link to the workflow artifact from the comment if it may be uploaded
+        [ "$INPUT_UPLOAD_ARTIFACT" != "false" ] && args+=(--artifact-name "$INPUT_ARTIFACT_NAME")
         node "$GITHUB_ACTION_PATH/bin/image-dir-diff-run.js" "${args[@]}"
 
     - name: Upload report
-      if: always() && inputs.upload-artifact == 'true' && steps.run.outputs.output-dir != ''
+      if: >-
+        always() && steps.run.outputs.output-dir != '' && (inputs.upload-artifact == 'true' ||
+        (inputs.upload-artifact == 'auto' && steps.run.outputs.branch == ''))
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name }}

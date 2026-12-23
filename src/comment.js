@@ -11,13 +11,14 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { safeName } from "./compare.js";
 
 /** Marker used to find a previous comment for in-place updates. */
 export const COMMENT_MARKER = "<!-- image-dir-diff-comment -->";
 
-function rawUrl(serverUrl, repo, branch, p) {
+function repoUrl(kind, serverUrl, repo, branch, p) {
   const encoded = p.split("/").map(encodeURIComponent).join("/");
-  return `${serverUrl}/${repo}/raw/${branch}/${encoded}`;
+  return `${serverUrl}/${repo}/${kind}/${branch}/${encoded}`;
 }
 
 async function readJson(p, fallback) {
@@ -33,7 +34,8 @@ async function readJson(p, fallback) {
  * @param {string} opts.outputDir directory produced by compareDirs
  * @param {string} [opts.title]
  * @param {string} [opts.runUrl] link to the CI run (for the artifact bundle)
- * @param {string} [opts.artifactName] name of the CI artifact holding the report, if uploaded
+ * @param {string} [opts.artifactName] name of the CI artifact holding the report, if uploaded.
+ *   Only linked when the report wasn't published to an artifacts repo, which holds the same files.
  * @param {string} [opts.serverUrl]
  * @param {string} [opts.artifactsRepo] owner/name the diff was published to
  * @param {string} [opts.branch] branch of artifactsRepo the diff was published to
@@ -68,23 +70,24 @@ export async function buildComment({
   lines.push("");
 
   const published = artifactsRepo && branch;
-  const links = [];
   if (published) {
-    links.push(
-      `Diff images are on branch [\`${artifactsRepo}@${branch}\`](${serverUrl}/${artifactsRepo}/tree/${branch})`,
+    lines.push(
+      `The full report is on branch [\`${artifactsRepo}@${branch}\`](${serverUrl}/${artifactsRepo}/tree/${branch}).`,
     );
-  }
-  if (runUrl && artifactName) links.push(`full bundle is on the [\`${artifactName}\` artifact](${runUrl}#artifacts)`);
-  if (links.length) {
-    const sentence = links.join("; ");
-    lines.push(sentence[0].toUpperCase() + sentence.slice(1) + ".");
+    lines.push("");
+  } else if (runUrl && artifactName) {
+    lines.push(`The full report is on the [\`${artifactName}\` artifact](${runUrl}#artifacts).`);
     lines.push("");
   }
+  /** link to a file of the published report, for viewing in the browser */
+  const blob = (p) => repoUrl("blob", serverUrl, artifactsRepo, branch, p);
+  /** `name`, linked to `p` in the published report if it's there */
+  const named = (name, p) => (published && fs.existsSync(path.join(outputDir, p)) ? `[\`${name}\`](${blob(p)})` : `\`${name}\``);
 
   const shown = published ? inlineManifest : [];
   for (const entry of shown) {
     const [before, after, diff] = ["before", "after", "diff"].map((kind) =>
-      rawUrl(serverUrl, artifactsRepo, branch, `inline/${entry.index}.${kind}.png`),
+      repoUrl("raw", serverUrl, artifactsRepo, branch, `inline/${entry.index}.${kind}.png`),
     );
     const pct = (entry.changed_fraction * 100).toFixed(2);
     lines.push(`### \`${entry.name}\` (${pct}% pixels changed)`);
@@ -106,19 +109,26 @@ export async function buildComment({
         : `**Changed** (${others.length}):`,
     );
     for (const entry of others) {
-      lines.push(`- \`${entry.name}\` (${(entry.changed_fraction * 100).toFixed(2)}%)`);
+      const pct = `${(entry.changed_fraction * 100).toFixed(2)}%`;
+      const stem = `changed/${safeName(entry.name).replace(/\.png$/i, "")}`;
+      const kinds = published
+        ? ["before", "after", "diff"]
+            .filter((kind) => fs.existsSync(path.join(outputDir, `${stem}.${kind}.png`)))
+            .map((kind) => `[${kind}](${blob(`${stem}.${kind}.png`)})`)
+        : [];
+      lines.push(`- \`${entry.name}\` (${pct})${kinds.length ? ` · ${kinds.join(" · ")}` : ""}`);
     }
     lines.push("");
   }
 
   if (manifest.added.length) {
     lines.push(`**Added** (${manifest.added.length}):`);
-    for (const n of manifest.added) lines.push(`- \`${n}\``);
+    for (const n of manifest.added) lines.push(`- ${named(n, `added/${safeName(n)}`)}`);
     lines.push("");
   }
   if (manifest.removed.length) {
     lines.push(`**Removed** (${manifest.removed.length}):`);
-    for (const n of manifest.removed) lines.push(`- \`${n}\``);
+    for (const n of manifest.removed) lines.push(`- ${named(n, `removed/${safeName(n)}`)}`);
     lines.push("");
   }
 

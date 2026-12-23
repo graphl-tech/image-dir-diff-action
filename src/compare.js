@@ -104,7 +104,8 @@ export function comparePngs(before, after, pixelThreshold) {
   return { changedPixels: changed, totalPixels: total, diff };
 }
 
-function safeName(rel) {
+/** Flatten a relative snapshot path into the file name used in the report. */
+export function safeName(rel) {
   return rel.replace(/[\\/]/g, "__");
 }
 

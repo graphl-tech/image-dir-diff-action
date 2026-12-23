@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
+import { buildComment } from "../src/comment.js";
 import { compareDirs } from "../src/compare.js";
 import { run } from "../src/run.js";
 
@@ -64,6 +65,43 @@ test("compareDirs classifies changed, added, removed and unchanged images", asyn
   const diff = PNG.sync.read(fs.readFileSync(path.join(output, "changed/sub__changed.diff.png")));
   assert.deepEqual([...diff.data.subarray(0, 4)], [255, 0, 0, 255]); // changed → red
   assert.deepEqual([...diff.data.subarray(32, 36)], [0, 0, 0, 255]); // unchanged → after
+});
+
+test("buildComment links image-less entries to the published report", async () => {
+  const dir = tmpdir();
+  const before = path.join(dir, "before");
+  const after = path.join(dir, "after");
+  for (const name of ["a.png", "sub/b.png"]) {
+    writePng(path.join(before, name), 4, 4, solid([0, 0, 0, 255]));
+    writePng(path.join(after, name), 4, 4, solid([255, 255, 255, 255]));
+  }
+  writePng(path.join(before, "resized.png"), 4, 4, solid([0, 0, 0, 255]));
+  writePng(path.join(after, "resized.png"), 2, 2, solid([0, 0, 0, 255]));
+  writePng(path.join(before, "gone.png"), 1, 1, solid([0, 0, 0, 255]));
+  writePng(path.join(after, "new dir/new.png"), 1, 1, solid([0, 0, 0, 255]));
+  const outputDir = path.join(dir, "out");
+  await compareDirs({ before, after, output: outputDir, maxInline: 1 });
+
+  const tree = "https://github.com/o/r/blob/abc_snapshots";
+  const published = await buildComment({
+    outputDir,
+    artifactsRepo: "o/r",
+    branch: "abc_snapshots",
+    runUrl: "https://run",
+    artifactName: "snapshot-diff",
+  });
+  assert.match(published, new RegExp(`- \\[\`new dir/new.png\`\\]\\(${tree}/added/new%20dir__new.png\\)`));
+  assert.match(published, new RegExp(`- \\[\`gone.png\`\\]\\(${tree}/removed/gone.png\\)`));
+  assert.ok(published.includes(`· [before](${tree}/changed/sub__b.before.png) · [after](${tree}/changed/sub__b.after.png) · [diff](${tree}/changed/sub__b.diff.png)`));
+  // resized images have no diff
+  assert.ok(published.includes(`\`resized.png\` (100.00%) · [before](${tree}/changed/resized.before.png) · [after](${tree}/changed/resized.after.png)\n`));
+
+  // the published branch holds the full report, so the artifact isn't mentioned
+  assert.ok(!published.includes("https://run"));
+
+  const unpublished = await buildComment({ outputDir, runUrl: "https://run", artifactName: "snapshot-diff" });
+  assert.ok(unpublished.includes("- `gone.png`\n"));
+  assert.ok(unpublished.includes("https://run#artifacts"));
 });
 
 test("image-dir-diff CLI exits 1 with --fail-on-diff", () => {

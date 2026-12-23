@@ -95,7 +95,13 @@ jobs:
 GitHub doesn't serve images correctly in workflow artifacts,
 so they can't be embedded in a comment. If you set `artifacts-repo`,
 the action force-pushes each report, along with the raw snapshots,
-to a branch `<sha10>_snapshots` of that repo. The PR comment then embeds the most-changed images from that branch. Reviewers need read access to the artifacts repo to see them.
+to a branch `<sha10>_snapshots` of that repo. The PR comment then embeds the most-changed images from that branch
+and links every other changed, added and removed snapshot to its file there.
+Reviewers need read access to the artifacts repo to see them.
+
+Since that branch holds the whole report, the action doesn't also upload it as a
+workflow artifact unless publishing failed (`upload-artifact: auto`, the default).
+Set `upload-artifact: true` to always upload it, or `false` to never.
 
 Those branches also act as a cache. When a branch already exists for the
 base commit, its snapshots are used instead of rebuilding the base.
