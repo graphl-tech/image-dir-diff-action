@@ -51,7 +51,8 @@ inputs:
     default: ${{ github.token }}
   artifacts-repo:
     description: >
-      Optional owner/name of a GitHub repo to publish each report to (as branch `<sha>_snapshots`).
+      Optional owner/name of a GitHub repo to publish each report to (as branch `<tree>_snapshots`,
+      after the commit's tree hash, so commits with identical files share it).
       Enables before/after/diff images inline in the PR comment, and reuses published snapshots
       instead of rebuilding the base ref when they exist.
     default: ""

@@ -10,7 +10,8 @@
  *      `baseCommand` there ("before")
  *   4. diff before/after into `output`, write `output/comment.md`
  *   5. optionally publish `output` (plus the raw "after" snapshots, to serve
- *      as a future cache) to the artifacts repo, and post a PR comment
+ *      as a future cache) to the artifacts repo, and post a PR comment. Both are
+ *      keyed by the commit's tree, so commits with identical files share them
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -94,7 +95,12 @@ function artifactsUrl(repo, token, serverUrl) {
   return u.toString();
 }
 
-const cacheBranch = (sha) => `${sha.slice(0, 10)}_snapshots`;
+/**
+ * The artifacts repo branch for a commit's snapshots. It's named after the commit's
+ * tree, not the commit, so commits with the same files share it: e.g. a squash of a
+ * PR onto the master it was tested on reuses the PR's snapshots as its own.
+ */
+const cacheBranch = (repoRoot, sha) => `${git(["rev-parse", `${sha}^{tree}`], repoRoot).slice(0, 10)}_snapshots`;
 
 /** Is `dir` safe to wipe before writing a fresh report into it? */
 async function isReplaceableOutput(dir) {
@@ -206,7 +212,7 @@ export async function run({
     let beforeSnaps = null;
     const url = artifactsRepo && artifactsUrl(artifactsRepo, artifactsToken, serverUrl);
     if (url) {
-      const branch = cacheBranch(baseSha);
+      const branch = cacheBranch(repoRoot, baseSha);
       const cacheDir = path.join(tmp, "cache");
       if (
         tryGit(["ls-remote", "--exit-code", "--heads", url, branch], tmp) !== null &&
@@ -244,7 +250,7 @@ export async function run({
     let publishedBranch;
     if (url) {
       const headSha = git(["rev-parse", "HEAD"], repoRoot);
-      const branch = cacheBranch(headSha);
+      const branch = cacheBranch(repoRoot, headSha);
       if (fs.existsSync(afterSnaps)) {
         await fs.promises.cp(afterSnaps, path.join(outputDir, "snapshots"), { recursive: true });
       }

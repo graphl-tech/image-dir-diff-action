@@ -95,7 +95,8 @@ jobs:
 GitHub doesn't serve images correctly in workflow artifacts,
 so they can't be embedded in a comment. If you set `artifacts-repo`,
 the action force-pushes each report, along with the raw snapshots,
-to a branch `<sha10>_snapshots` of that repo. The PR comment then embeds the most-changed images from that branch
+to a branch `<tree10>_snapshots` of that repo, named after the commit's tree hash
+(`git rev-parse HEAD^{tree}`). The PR comment then embeds the most-changed images from that branch
 and links every other changed, added and removed snapshot to its file there.
 Reviewers need read access to the artifacts repo to see them.
 
@@ -104,4 +105,8 @@ workflow artifact unless publishing failed (`upload-artifact: auto`, the default
 Set `upload-artifact: true` to always upload it, or `false` to never.
 
 Those branches also act as a cache. When a branch already exists for the
-base commit, its snapshots are used instead of rebuilding the base.
+base commit's tree, its snapshots are used instead of rebuilding the base.
+Since they're keyed by tree rather than commit, commits with identical files
+share one: when a PR is squashed or merged onto the master it was last tested
+against, master's new commit has the PR's tree, so the PR's snapshots serve as
+the base for the next PRs.

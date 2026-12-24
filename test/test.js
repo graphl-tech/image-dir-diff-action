@@ -208,3 +208,55 @@ test("on pull_request, run diffs against the merge commit's first parent, even i
     process.env = env;
   }
 });
+
+test("run reuses published snapshots of a different commit with the same tree", async () => {
+  const server = tmpdir();
+  const artifacts = path.join(server, "owner/artifacts.git");
+  execFileSync("git", ["init", "-q", "--bare", artifacts], { stdio: "pipe" });
+  const repo = tmpdir();
+  const g = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, stdio: "pipe" }).toString().trim();
+  g("init", "-q", "-b", "master");
+  writePng(path.join(repo, "px.png"), 1, 1, solid([0, 0, 0, 255]));
+  fs.writeFileSync(path.join(repo, ".gitignore"), "snaps\nsnapshot-diff\nran\n");
+  fs.writeFileSync(path.join(repo, "names"), "a");
+  g("add", "-A");
+  g("commit", "-qm", "base");
+  // records each commit it generates snapshots for, to tell a rebuild from a cache hit
+  const gen = `node -e 'const fs=require("fs");fs.appendFileSync("ran",require("child_process").execSync("git rev-parse HEAD"));fs.mkdirSync("snaps",{recursive:true});for(const n of fs.readFileSync("names","utf8").split(" "))fs.copyFileSync("px.png","snaps/"+n.trim()+".png")'`;
+
+  const env = { ...process.env };
+  process.env.GITHUB_SERVER_URL = `file://${server}`;
+  const logs = [];
+  const error = console.error;
+  console.error = (msg) => logs.push(String(msg));
+  try {
+    const opts = { command: gen, snapshotsDir: "snaps", fetch: false, cwd: repo, artifactsRepo: "owner/artifacts" };
+    // a PR's commit, tested and published
+    g("checkout", "-qb", "pr");
+    fs.writeFileSync(path.join(repo, "names"), "a b");
+    g("commit", "-qam", "pr");
+    const pr = g("rev-parse", "HEAD");
+    const published = await run({ ...opts, baseRef: "master" });
+    assert.equal(published.branch, `${g("rev-parse", "HEAD^{tree}").slice(0, 10)}_snapshots`);
+
+    // squashed onto master: a different commit with the PR's tree
+    g("checkout", "-q", "master");
+    const squash = g("commit-tree", `${pr}^{tree}`, "-p", "master", "-m", "squash");
+    assert.notEqual(squash, pr);
+    g("reset", "-q", "--hard", squash);
+
+    // the next PR's base is the squash, whose snapshots were published by the PR's commit
+    g("checkout", "-qb", "pr2");
+    fs.writeFileSync(path.join(repo, "names"), "a b c");
+    g("commit", "-qam", "pr2");
+    fs.rmSync(path.join(repo, "ran"));
+    const { manifest } = await run({ ...opts, baseRef: squash });
+    assert.ok(logs.some((l) => l.includes("using cached base snapshots")), logs.join("\n"));
+    assert.deepEqual(fs.readFileSync(path.join(repo, "ran"), "utf8").trim().split("\n"), [g("rev-parse", "HEAD")]);
+    assert.deepEqual(manifest.added, ["c.png"]);
+  } finally {
+    console.error = error;
+    process.env = env;
+  }
+});
